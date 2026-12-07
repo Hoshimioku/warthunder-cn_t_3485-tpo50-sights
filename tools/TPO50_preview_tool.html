@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WT 自定义瞄具预览器 · 4x 分划</title>
+<style>
+  :root{
+    --bg:#14171c; --bg2:#1b1f26; --line:#2a3038; --fg:#dfe4ea; --dim:#8b95a3;
+    --acc:#ff8a3d; --err:#ff5c5c; --warn:#ffc857; --ok:#5dd39e;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:var(--bg); color:var(--fg);
+    font:13px/1.45 "Segoe UI",system-ui,"Microsoft YaHei",sans-serif;
+  }
+  #app{display:grid;height:100vh;grid-template-columns:352px 1fr;grid-template-rows:1fr 236px;gap:1px;background:var(--line)}
+  #panel{grid-row:1 / span 2;overflow:auto;background:var(--bg2);padding:12px 12px 24px}
+  #cvwrap{position:relative;background:#0d1013;overflow:hidden;min-height:0}
+  #cv{display:block;width:100%;height:100%}
+  #editorwrap{background:var(--bg2);display:flex;flex-direction:column;min-height:0}
+  #editorbar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);color:var(--dim);font-size:12px;flex-wrap:wrap}
+  #src{flex:1;min-height:0;width:100%;resize:none;border:0;outline:0;background:#12161b;color:#cfd6df;
+       font:12px/1.5 Consolas,"Cascadia Mono",monospace;padding:8px 10px;white-space:pre;overflow:auto;tab-size:2}
+  h1{font-size:14px;margin:0 0 2px;letter-spacing:.3px}
+  h1 span{color:var(--acc)}
+  .sub{color:var(--dim);font-size:11.5px;margin:0 0 10px}
+  .sec{margin:12px 0 6px;font-size:11px;letter-spacing:.6px;color:var(--dim);text-transform:uppercase}
+  .row{display:flex;align-items:center;gap:8px;margin:5px 0}
+  .row label{flex:0 0 108px;color:var(--dim);font-size:12px}
+  .row select,.row input[type=number],.row input[type=text]{
+    flex:1;min-width:0;background:#101419;border:1px solid var(--line);color:var(--fg);
+    border-radius:5px;padding:4px 6px;font:12px/1.2 inherit;outline:0}
+  .row input[type=checkbox]{width:15px;height:15px;accent-color:var(--acc)}
+  .btn{background:#242a33;border:1px solid var(--line);color:var(--fg);border-radius:6px;
+       padding:5px 10px;font:12px inherit;cursor:pointer}
+  .btn:hover{border-color:var(--acc);color:#fff}
+  .btn.pri{background:var(--acc);border-color:var(--acc);color:#1a1207;font-weight:600}
+  .hint{color:var(--dim);font-size:11.5px;background:#101419;border:1px dashed var(--line);
+        border-radius:6px;padding:7px 9px;margin:8px 0}
+  #errors{margin:8px 0}
+  .msg{font-size:12px;padding:5px 8px;border-radius:5px;margin:4px 0;border-left:3px solid}
+  .msg.err{background:#2a1414;border-color:var(--err);color:#ffb3b3}
+  .msg.warn{background:#2a2312;border-color:var(--warn);color:#ffe1a1}
+  .msg.ok{background:#12241c;border-color:var(--ok);color:#a9e9cd}
+  #table{max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+  #table table{border-collapse:collapse;width:100%;font-size:12px}
+  #table th,#table td{padding:2px 8px;text-align:right;border-bottom:1px solid #20252c}
+  #table th{color:var(--dim);font-weight:500;position:sticky;top:0;background:var(--bg2)}
+  #table td:first-child,#table th:first-child{text-align:left}
+  #table td.off{color:#6b7280}
+  #readout{position:absolute;right:10px;bottom:8px;background:rgba(10,12,15,.78);border:1px solid var(--line);
+           border-radius:6px;padding:3px 9px;font:12px Consolas,monospace;color:var(--dim);pointer-events:none}
+  #tag{position:absolute;left:10px;top:8px;background:rgba(10,12,15,.78);border:1px solid var(--line);
+       border-radius:6px;padding:3px 9px;font:11.5px/1.5 Consolas,monospace;color:var(--dim);pointer-events:none;white-space:pre}
+  details{border:1px solid var(--line);border-radius:6px;padding:6px 9px;margin:8px 0;background:#101419}
+  details summary{cursor:pointer;color:var(--dim);font-size:12px;outline:0}
+  .drop{position:fixed;inset:0;background:rgba(255,138,61,.12);border:3px dashed var(--acc);
+        display:none;align-items:center;justify-content:center;font-size:22px;color:#ffd9b8;z-index:9}
+  .drop.on{display:flex}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="panel">
+    <h1>WT 瞄具预览器 <span>· 4x 分划</span></h1>
+    <p class="sub">离线单文件。把 .blk 拖进窗口即可渲染；改编辑器内容实时出图。</p>
+
+    <div class="sec">渲染设置</div>
+    <div class="row"><label>主炮弹种</label><select id="shell"></select></div>
+    <div class="row"><label>半视野(°)</label><input id="fov" type="number" step="0.05" min="1" max="45" value="9.75"></div>
+    <div class="row"><label>预览字号×</label><input id="tsize" type="number" step="0.1" min="0.5" max="6" value="2.2"></div>
+    <div class="row"><label>预览线宽×</label><input id="lwscale" type="number" step="0.1" min="0.5" max="6" value="1.8"></div>
+    <div class="row"><label>背景</label>
+      <select id="theme"><option value="day">白天</option><option value="dark">暗色</option></select></div>
+    <div class="row"><label>密位网格</label><input id="grid" type="checkbox"></div>
+    <div class="row"><label>装表距离(m)</label><input id="sightrange" type="number" min="0" step="100" value="0"></div>
+    <div class="row"><label>装表位移方向</label>
+      <select id="movedir">
+        <option value="down" selected>向下（+）</option>
+        <option value="up">向上（−）</option>
+      </select></div>
+
+    <details>
+      <summary>校准（实测得出的换算，一般不用动）</summary>
+      <div class="row"><label>刻度长系数</label><input id="klen" type="number" step="0.1" value="59.2"></div>
+      <div class="row"><label>数字横系数</label><input id="knum" type="number" step="0.05" value="0.95"></div>
+      <div class="row"><label>y 轴方向</label>
+        <select id="yaxis">
+          <option value="down" selected>正 = 向下（本客户端实测）</option>
+          <option value="up">正 = 向上（wiki 旧说明）</option>
+        </select></div>
+      <p class="hint" id="calibnote"></p>
+    </details>
+
+    <div class="sec">解析结果</div>
+    <div id="errors"></div>
+
+    <div class="sec">当前弹种 距离 → 抬高量（密位）</div>
+    <div id="table"></div>
+
+    <div class="sec">操作</div>
+    <div class="row">
+      <button class="btn" id="openbtn">打开 .blk…</button>
+      <button class="btn pri" id="savebtn">导出 .blk</button>
+      <button class="btn" id="samplebtn">载入示例</button>
+      <button class="btn" id="resetbtn">清空</button>
+    </div>
+    <input id="file" type="file" accept=".blk,.txt,text/plain" style="display:none">
+    <p class="hint">
+      左键拖拽窗口任意位置可直接载入 .blk。<br>
+      编辑器内容与设置自动存在浏览器本地（localStorage），下次打开还在。<br>
+      “导出 .blk” 会按 UTF-8、CRLF 存盘（游戏要求的格式），可直接覆盖 UserSights 里的文件。<br>
+      本工具只做几何/弹道示意，不是游戏引擎，最终以游戏内为准。
+    </p>
+  </aside>
+
+  <div id="cvwrap">
+    <canvas id="cv"></canvas>
+    <div id="readout">—</div>
+    <div id="tag"></div>
+  </div>
+
+  <div id="editorwrap">
+    <div id="editorbar">
+      <b>瞄具源码</b><span id="filesrc">（内置示例）</span>
+      <span style="flex:1"></span>
+      <span id="stat"></span>
+    </div>
+    <textarea id="src" spellcheck="false"></textarea>
+  </div>
+</div>
+<div class="drop" id="dropover">松手载入 .blk</div>
+
+<script id="core">
+/* =========================================================================
+   CORE：纯逻辑（解析 + 弹道 + 生成绘制模型），不碰 DOM，方便单独测试
+   ========================================================================= */
+const Core = (() => {
+  'use strict';
+
+  /* ---------- .blk 解析 ---------- */
+  function parseBlk(src){
+    let i = 0, line = 1;
+    const errors = [];
+    const push = (msg) => errors.push({ line, msg });
+
+    function skip(){
+      for(;;){
+        while (i < src.length && /\s/.test(src[i])) { if (src[i] === '\n') line++; i++; }
+        if (src.startsWith('//', i)) { while (i < src.length && src[i] !== '\n') i++; continue; }
+        if (src.startsWith('/*', i)) {
+          const e = src.indexOf('*/', i + 2);
+          const seg = e < 0 ? src.slice(i) : src.slice(i, e + 2);
+          line += (seg.match(/\n/g) || []).length;
+          i = e < 0 ? src.length : e + 2;
+          continue;
+        }
+        break;
+      }
+    }
+    function ident(){
+      const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i, i + 64));
+      if (!m) return null;
+      i += m[0].length;
+      return m[0];
+    }
+    function parseNode(named){
+      const node = { name: named || 'root', params: {}, list: [], blocks: [], line };
+      for (;;) {
+        skip();
+        if (i >= src.length) { if (named) push('缺少配对的 }'); break; }
+        if (src[i] === '}') { i++; if (!named) push('多余的 }'); break; }
+        const nm = ident();
+        if (!nm) { push('无法识别的字符: ' + JSON.stringify(src.slice(i, i + 16))); i++; continue; }
+        skip();
+        if (src[i] === '{') {
+          i++;
+          const child = parseNode(nm);
+          child.name = nm;
+          node.blocks.push(child);
+          continue;
+        }
+        if (src[i] === ':') {
+          i++; skip();
+          const ty = ident();
+          if (!ty) { push('参数 ' + nm + ' 缺少类型（t/r/i/b/c/p2/p3/p4）'); continue; }
+          skip();
+          if (src[i] !== '=') { push('参数 ' + nm + ' 缺少 ='); continue; }
+          i++;
+          let raw;
+          if (ty === 't') {
+            skip();
+            if (src[i] === '"') {
+              let j = i + 1, s = '';
+              while (j < src.length && src[j] !== '"') {
+                if (src[j] === '\\') { s += src[j + 1]; j += 2; } else s += src[j++];
+              }
+              if (j >= src.length) push('文本缺少结尾引号');
+              raw = s; i = j + 1;
+            } else {
+              let s = '';
+              while (i < src.length && !/[\n;}]/.test(src[i])) s += src[i++];
+              raw = s.trim();
+              push('文本参数 ' + nm + ' 建议加引号');
+            }
+          } else {
+            let s = '';
+            while (i < src.length && !/[\n;}]/.test(src[i])) s += src[i++];
+            raw = s.trim();
+          }
+          const p = { name: nm, type: ty, raw, line };
+          if (ty !== 't') {
+            const parts = raw.split(',');
+            p.values = parts.map(v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; });
+            const arity = { p2: 2, p3: 3, p4: 4, c: 4, r: 1, i: 1, b: 1 }[ty];
+            if (arity && p.values.length !== arity && !(ty === 'c')) {
+              push('参数 ' + nm + ':' + ty + ' 需要 ' + arity + ' 个值，实际 ' + p.values.length + ' 个');
+            }
+            if (ty === 'b') {
+              const s = raw.toLowerCase();
+              if (!['yes','no','true','false','1','0','on','off'].includes(s))
+                push('布尔参数 ' + nm + ' 的值 "' + raw + '" 无法识别');
+            }
+          } else if (ty === 't') { p.values = [raw]; }
+          if (node.params[nm] && nm !== 'distance' && nm !== 'range')
+            push('重复参数 ' + nm + '（后者覆盖前者）');
+          node.params[nm] = p;
+          node.list.push(p);
+          skip();
+          if (src[i] === ';') i++;
+          continue;
+        }
+        push('参数或代码块后面缺少 { 或 :');
+        i++;
+      }
+      return node;
+    }
+
+    const root = parseNode(null);
+    return { root, errors };
+  }
+
+  /* ---------- 取值helper ---------- */
+  const P   = (n, k) => (n && n.params[k]) || null;
+  const num = (n, k, d) => { const p = P(n, k); return p ? (p.values ? p.values[0] : parseFloat(p.raw)) : d; };
+  const arr = (n, k, cnt, d) => {
+    const p = P(n, k);
+    if (!p || !p.values) return d;
+    const out = p.values.slice(0, cnt);
+    while (out.length < cnt) out.push(0);
+    return out;
+  };
+  const bool = (n, k, d) => {
+    const p = P(n, k); if (!p) return d;
+    return ['yes','true','1','on'].includes(String(p.raw).toLowerCase());
+  };
+  const str = (n, k, d) => { const p = P(n, k); return p ? String(p.raw) : d; };
+  const blocks = (n, name) => (n ? n.blocks.filter(b => b.name === name) : []);
+  const firstBlock = (n, name) => { const b = blocks(n, name); return b.length ? b[0] : null; };
+
+  /* ---------- 弹道 ---------- */
+  const RHO = 1.225, G = 9.81;
+  const SHELLS = {
+    'BR-365K  APHE':   { mass: 9.54, cal: 0.085, Cx: 0.31248, v0: 785  },
+    'BR-365   APHEBC': { mass: 9.2,  cal: 0.085, Cx: 0.37803, v0: 792  },
+    'O-365K   HE':     { mass: 9.2,  cal: 0.085, Cx: 0.33085, v0: 792  },
+    'BR-365P  APCR':   { mass: 5.3,  cal: 0.085, Cx: 0.36078, v0: 1020 },
+    'TPO-50 喷火 napalm': { mass: 0.013, cal: 0.02, Cx: 0.43125, v0: 106 },
+    '自定义':          { mass: 9.54, cal: 0.085, Cx: 0.31248, v0: 785  }
+  };
+  const BULLET_TYPES = {
+    napalm_tank: { mass: 0.013, cal: 0.02,  Cx: 0.43125, v0: 106.0 },
+    aphe_tank:   { mass: 9.54,  cal: 0.085, Cx: 0.31248, v0: null  },
+    aphebc_tank: { mass: 9.2,   cal: 0.085, Cx: 0.37803, v0: null  },
+    he_frag_tank:{ mass: 9.2,   cal: 0.085, Cx: 0.33085, v0: null  },
+    apcr_tank:   { mass: 5.3,   cal: 0.085, Cx: 0.36078, v0: null  }
+  };
+
+  const cache = new Map();
+  function makeSolver(sh){
+    const key = [sh.mass, sh.cal, sh.Cx, sh.v0].join('|');
+    if (cache.has(key)) return cache.get(key);
+    const A = Math.PI * sh.cal * sh.cal / 4;
+    const k = 0.5 * RHO * sh.Cx * A / sh.mass;
+    const DT = 1e-3;
+    function yAtX(theta, X){
+      let x = 0, y = 0, t = 0;
+      let vx = sh.v0 * Math.cos(theta), vy = sh.v0 * Math.sin(theta);
+      while (t < 90) {
+        const sp = Math.hypot(vx, vy);
+        vx -= k * sp * vx * DT;
+        vy -= (k * sp * vy + G) * DT;
+        x += vx * DT; y += vy * DT; t += DT;
+        if (x >= X) return [y, t];
+      }
+      return [y, t];
+    }
+    function solve(X){
+      let lo = 0, hi = Math.PI / 3;
+      if (yAtX(hi, X)[0] < 0) return null;      // 打不到
+      for (let it = 0; it < 48; it++) {
+        const mid = (lo + hi) / 2;
+        if (yAtX(mid, X)[0] < 0) lo = mid; else hi = mid;
+      }
+      return (lo + hi) / 2;                      // rad
+    }
+    cache.set(key, solve);
+    return solve;
+  }
+  function elevationMil(sh, X, milRad){
+    const solve = makeSolver(sh);
+    const th = solve(X);
+    return th == null ? null : th / milRad;
+  }
+
+  /* ---------- 生成绘制模型 ---------- */
+  function buildModel(root, opt){
+    const els = [], notes = [], table = [];
+    const th = str(root, 'thousandth', 'real').toLowerCase();
+    const N = th === 'ussr' ? 6000 : th === 'nato' ? 6400 : 6283;
+    const milRad = 2 * Math.PI / N;
+    const color = arr(root, 'crosshairColor', 4, [0, 0, 0, 255]);
+    const fontSizeMult = num(root, 'fontSizeMult', 1);
+    const lineSizeMult = num(root, 'lineSizeMult', 1);
+    const shell = opt.shell || SHELLS['BR-365K  APHE'];
+
+    const base = {
+      milRad, N, els, notes, table,
+      color, fontSizeMult, lineSizeMult,
+      drawVert: bool(root, 'drawCentralLineVert', true),
+      drawHorz: bool(root, 'drawCentralLineHorz', true)
+    };
+
+    /* --- 中心线 --- */
+    if (base.drawVert) els.push({ k: 'vline', w: 1 });
+    if (base.drawHorz) els.push({ k: 'hline', w: 1 });
+
+    /* --- 横轴刻度 --- */
+    const hor = firstBlock(root, 'crosshair_hor_ranges');
+    if (hor) {
+      const hvs = arr(root, 'crosshairHorVertSize', 2, [3, 2]);
+      const items = hor.list.filter(p => p.name === 'range' && p.type === 'p2');
+      for (const p of items) {
+        const mil = p.values[0], label = p.values[1] | 0;
+        els.push({ k: 'vtick', x: mil, y0: 0, len: label ? hvs[0] : hvs[1], lab: label ? label : null, labOff: 1.9, size: 1 });
+      }
+    }
+
+    /* --- 主炮自动射表 --- */
+    const cd = firstBlock(root, 'crosshair_distances');
+    if (cd) {
+      const main = arr(root, 'crosshairDistHorSizeMain', 2, [0.03, 0.02]);
+      const add  = arr(root, 'crosshairDistHorSizeAdditional', 2, [0.005, 0.003]);
+      const drawUp = bool(root, 'drawUpward', false);
+      const klen = opt.klen != null ? opt.klen : 59.2;
+      const tPos = arr(root, 'textPos', 2, [-0.012, 0]);
+      const tAlign = num(root, 'textAlign', 0);
+      const knum = opt.knum != null ? opt.knum : 0.95;
+      const dists = [];
+      for (const p of cd.list) {
+        if (p.name === 'distance' && p.type === 'p3') dists.push(p.values);
+      }
+      for (const b of blocks(cd, 'distance')) {
+        const p = P(b, 'distance');
+        if (p && p.type === 'p3') dists.push(p.values);
+      }
+      const sightRange = opt.sightRange || 0;
+      for (const d of dists) {
+        const X = d[0], label = d[1] | 0, extra = d[2] || 0;
+        if (!X) continue;
+        const mil = elevationMil(shell, X, milRad);
+        if (mil == null) { table.push({ X, mil: null }); continue; }
+        table.push({ X, mil });
+        const y = (drawUp ? -mil : mil);
+        const half = (label ? main[0] : main[1]) * klen / 2;
+        els.push({ k: 'htick', x0: -half, x1: half, y, coord: 'abs' });
+        els.push({ k: 'ctick', y, len: (label ? add[0] : add[1]) * klen, coord: 'abs' });
+        if (label) {
+          // 实测：数字横向偏移 ≈ -textPos.x × 画布宽度（比例），与刻度长度无关
+          els.push({ k: 'num', xw: -tPos[0] * knum, y, text: String(label), align: tAlign, size: 1 });
+        }
+      }
+      if (sightRange > 0) {
+        const rMil = elevationMil(shell, sightRange, milRad);
+        if (rMil != null) base.sightOffsetMil = rMil;
+      }
+    }
+
+    /* --- ballistics / bullet 块 --- */
+    const bal = firstBlock(root, 'ballistics');
+    if (bal) {
+      for (const b of blocks(bal, 'bullet')) {
+        const bt = str(b, 'bulletType', '');
+        const sp = num(b, 'speed', null);
+        const base2 = BULLET_TYPES[bt] || null;
+        const sh = base2 ? { mass: base2.mass, cal: base2.cal, Cx: base2.Cx, v0: sp != null ? sp : (base2.v0 || 700) }
+                         : { mass: 0.1, cal: 0.05, Cx: 0.4, v0: sp != null ? sp : 700 };
+        if (!base2) notes.push('ballistics: 未知 bulletType "' + bt + '"，按占位参数计算');
+        const dpos = arr(b, 'distancePos', 2, [0.15, 0]);
+        const offX = dpos[0] * 25;                       // 文档：1 单位 ≈ 25 密位
+        const mainB = arr(b, 'crosshairDistHorSizeMain', 2, [0.03, 0.02]);
+        const tPosB = arr(b, 'textPos', 2, [-0.012, 0]);
+        const tAlB = num(b, 'textAlign', 1);
+        const drawUpB = bool(b, 'drawUpward', false);
+        const cdb = firstBlock(b, 'crosshair_distances');
+        if (!cdb) continue;
+        const dists = [];
+        for (const p of cdb.list) if (p.name === 'distance' && p.type === 'p3') dists.push(p.values);
+        for (const bb of blocks(cdb, 'distance')) {
+          const p = P(bb, 'distance'); if (p && p.type === 'p3') dists.push(p.values);
+        }
+        for (const d of dists) {
+          const X = d[0], label = d[1] | 0;
+          if (!X) continue;
+          const mil = elevationMil(sh, X, milRad);
+          if (mil == null) continue;
+          const y = drawUpB ? -mil : mil;
+          const half = (label ? mainB[0] : mainB[1]) * (opt.klen || 59.2) / 2;
+          els.push({ k: 'htick', x0: offX - half, x1: offX + half, y, coord: 'abs' });
+          if (label) els.push({ k: 'num', x: offX + tPosB[0] * 25, y, text: String(label), align: tAlB, size: 1, coord: 'abs' });
+        }
+      }
+    }
+
+    /* --- drawLines / drawTexts / drawCircles / drawQuads --- */
+    const yDir = opt.yaxis === 'up' ? -1 : 1;   // 文件 y → 屏幕 y 方向
+    const toMil = (v, thousandth) => thousandth ? v : v / 0.04;   // 非密位时：1 单位 ≈ 25 密位
+
+    const dl = firstBlock(root, 'drawLines');
+    if (dl) for (const ln of blocks(dl, 'line')) {
+      const p = P(ln, 'line'); if (!p || p.type !== 'p4') continue;
+      const t = bool(ln, 'thousandth', false);
+      const v = p.values;
+      els.push({
+        k: 'line',
+        x1: toMil(v[0], t), y1: toMil(v[1], t) * yDir,
+        x2: toMil(v[2], t), y2: toMil(v[3], t) * yDir,
+        coord: 'file', move: bool(ln, 'move', false),
+        angle: num(ln, 'radialAngle', 0),
+        rc: (a => [a[0], a[1] * yDir])(arr(ln, 'radialCenter', 2, [0, 0])),
+        width: num(ln, 'lineSizeMult', 1)
+      });
+    }
+    const dt = firstBlock(root, 'drawTexts');
+    if (dt) for (const tx of blocks(dt, 'text')) {
+      const t = bool(tx, 'thousandth', false);
+      const pos = arr(tx, 'pos', 2, [0, 0]);
+      els.push({
+        k: 'text',
+        x: toMil(pos[0], t), y: toMil(pos[1], t) * yDir,
+        text: str(tx, 'text', ''),
+        align: num(tx, 'align', 0),
+        size: num(tx, 'size', 1),
+        coord: 'file', move: bool(tx, 'move', false),
+        angle: num(tx, 'radialAngle', 0),
+        rc: (a => [a[0], a[1] * yDir])(arr(tx, 'radialCenter', 2, [0, 0]))
+      });
+    }
+    const dc = firstBlock(root, 'drawCircles');
+    if (dc) for (const c of blocks(dc, 'circle')) {
+      const pos = arr(c, 'pos', 2, [0, 0]);
+      const r = num(c, 'diameter', 0);
+      els.push({ k: 'circle', x: pos[0], y: pos[1] * yDir, r: r, coord: 'file',
+                 width: num(c, 'size', 2), seg: arr(c, 'segment', 2, [0, 360]) });
+    }
+    const dq = firstBlock(root, 'drawQuads');
+    if (dq) for (const q of blocks(dq, 'quad')) {
+      els.push({ k: 'quad', tl: arr(q, 'tl', 2, [0,0]), tr: arr(q, 'tr', 2, [0,0]),
+                 br: arr(q, 'br', 2, [0,0]), bl: arr(q, 'bl', 2, [0,0]),
+                 yDir, coord: 'file' });
+    }
+
+    /* --- 适用性提示 --- */
+    const mec = firstBlock(root, 'matchExpClass');
+    if (mec) {
+      const keys = Object.keys(mec.params);
+      const ok = keys.some(k => k === 'cn_t_34_85_tpo_50' && ['yes','true','1','on'].includes(String(mec.params[k].raw).toLowerCase()))
+              || keys.some(k => ['exp_tank','exp_heavy_tank','exp_tank_destroyer','exp_SPAA'].includes(k) && bool(mec, k, false));
+      if (!ok) notes.push('matchExpClass 里既没有本载具 ID 也没有坦克类别 → 放进游戏可能不显示');
+    } else {
+      notes.push('没有 matchExpClass 块 → 通常对所有载具生效');
+    }
+
+    return base;
+  }
+
+  let W0 = 1280;     // 由 UI 告知画布宽度，用于“数字横坐标以画布宽度为基准”的实测换算
+  function setCanvasWidth(w){ W0 = w; }
+
+  return { parseBlk, buildModel, SHELLS, BULLET_TYPES, elevationMil, setCanvasWidth };
+})();
+</script>
+
+<script id="ui">
+/* =========================================================================
+   UI：把 Core 的模型画到 canvas
+   ========================================================================= */
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const cv = $('#cv'), ctx = cv.getContext('2d');
+  const srcEl = $('#src');
+  let root = null, model = null, errors = [], lastFile = '';
+
+  const SAMPLE = "// ========================================================================\n//  T-34-85 (TPO-50)  自定义瞄具  TPO50   (v2)\n//  主炮：游戏默认自动射表（按当前弹种算，200~5200m，每400m标数字4~52）\n//  左侧：TPO-50 喷火器（燃烧弹 napalm_tank）辅助射表 10~170m\n//  喷火弹(拆包 tpo_50_flamethrower.blk): bulletType=napalm_tank, speed=106 m/s,\n//    mass=0.013kg, caliber=0.02m, Cx=0.43125；按 a=-k*|v|*v-g 解出抬高量\n//  注意：本版 drawLines/drawTexts 的 y 轴正方向向下（游戏中实测）\n// ========================================================================\ncrosshairHorVertSize:p2=3, 2\nrangefinderProgressBarColor1:c=0, 255, 0, 100\nrangefinderProgressBarColor2:c=255, 255, 255, 30\nrangefinderTextScale:r=0.7\nrangefinderUseThousandth:b=no\nrangefinderVerticalOffset:r=0.1\nrangefinderHorizontalOffset:r=5\nfontSizeMult:r=1\nlineSizeMult:r=1\ndrawCentralLineVert:b=yes\ndrawCentralLineHorz:b=yes\ndrawSightMask:b=yes\nuseSmoothEdge:b=yes\ncrosshairColor:c=0, 0, 0, 255\ncrosshairLightColor:c=255, 192, 0, 255\ncrosshairDistHorSizeMain:p2=0.025, 0.01\ncrosshairDistHorSizeAdditional:p2=0.006, 0.002\ndrawAdditionalLines:b=yes\ntextPos:p2=-0.012, 0\ntextAlign:i=1\ndistanceCorrectionPos:p2=-0.2, -0.05\ndrawDistanceCorrection:b=yes\n\ncrosshair_distances{//距离, 显示数字(=百米), 附加长度\n  distance { distance:p3 = 200, 0, 0; }\n  distance { distance:p3 = 400, 4, 0; }\n  distance { distance:p3 = 600, 0, 0; }\n  distance { distance:p3 = 800, 8, 0; }\n  distance { distance:p3 = 1000, 0, 0; }\n  distance { distance:p3 = 1200, 12, 0; }\n  distance { distance:p3 = 1400, 0, 0; }\n  distance { distance:p3 = 1600, 16, 0; }\n  distance { distance:p3 = 1800, 0, 0; }\n  distance { distance:p3 = 2000, 20, 0; }\n  distance { distance:p3 = 2200, 0, 0; }\n  distance { distance:p3 = 2400, 24, 0; }\n  distance { distance:p3 = 2600, 0, 0; }\n  distance { distance:p3 = 2800, 28, 0; }\n  distance { distance:p3 = 3000, 0, 0; }\n  distance { distance:p3 = 3200, 32, 0; }\n  distance { distance:p3 = 3400, 0, 0; }\n  distance { distance:p3 = 3600, 36, 0; }\n  distance { distance:p3 = 3800, 0, 0; }\n  distance { distance:p3 = 4000, 40, 0; }\n  distance { distance:p3 = 4200, 0, 0; }\n  distance { distance:p3 = 4400, 44, 0; }\n  distance { distance:p3 = 4600, 0, 0; }\n  distance { distance:p3 = 4800, 48, 0; }\n  distance { distance:p3 = 5000, 0, 0; }\n  distance { distance:p3 = 5200, 52, 0; }\n}\n\ncrosshair_hor_ranges{//横轴：每4密位一格，每8密位标数字，±32\n  range:p2 = -32, 32\n  range:p2 = -28, 0\n  range:p2 = -24, 24\n  range:p2 = -20, 0\n  range:p2 = -16, 16\n  range:p2 = -12, 0\n  range:p2 = -8, 8\n  range:p2 = -4, 0\n  range:p2 = 4, 0\n  range:p2 = 8, 8\n  range:p2 = 12, 0\n  range:p2 = 16, 16\n  range:p2 = 20, 0\n  range:p2 = 24, 24\n  range:p2 = 28, 0\n  range:p2 = 32, 32\n}\n\n// ---------------- TPO-50 喷火射表（准星左侧，手绘，固定显示） ----------------\n// 刻度线 x: -30.0 ~ -23.1（有数字）/ -26.9 ~ -23.1（无数字）；数字右对齐于 x=-31.6\n// y 为正 = 向下；y = 命中该距离所需抬高量（密位）\ndrawLines{\n  line { line:p4 = 30.00, 4.58, -23.1, 4.58; thousandth:b = true; }//10 m\n  line { line:p4 = 30.00, 9.54, -23.1, 9.54; thousandth:b = true; }//20 m\n  line { line:p4 = 26.94, 14.96, -23.1, 14.96; thousandth:b = true; }//30 m\n  line { line:p4 = 30.00, 20.88, -23.1, 20.88; thousandth:b = true; }//40 m\n  line { line:p4 = 26.94, 27.35, -23.1, 27.35; thousandth:b = true; }//50 m\n  line { line:p4 = 30.00, 34.44, -23.1, 34.44; thousandth:b = true; }//60 m\n  line { line:p4 = 26.94, 42.20, -23.1, 42.20; thousandth:b = true; }//70 m\n  line { line:p4 = 30.00, 50.71, -23.1, 50.71; thousandth:b = true; }//80 m\n  line { line:p4 = 26.94, 60.08, -23.1, 60.08; thousandth:b = true; }//90 m\n  line { line:p4 = 30.00, 70.37, -23.1, 70.37; thousandth:b = true; }//100 m\n  line { line:p4 = 26.94, 81.72, -23.1, 81.72; thousandth:b = true; }//110 m\n  line { line:p4 = 30.00, 94.26, -23.1, 94.26; thousandth:b = true; }//120 m\n  line { line:p4 = 26.94, 108.15, -23.1, 108.15; thousandth:b = true; }//130 m\n  line { line:p4 = 30.00, 123.56, -23.1, 123.56; thousandth:b = true; }//140 m\n  line { line:p4 = 26.94, 140.76, -23.1, 140.76; thousandth:b = true; }//150 m\n  line { line:p4 = 30.00, 160.01, -23.1, 160.01; thousandth:b = true; }//160 m\n  line { line:p4 = 30.00, 181.72, -23.1, 181.72; thousandth:b = true; }//170 m\n}\ndrawTexts{\n  text {\n    text:t = \"10\"\n    align:i = 1\n    pos:p2 = 31.6, 4.58\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"20\"\n    align:i = 1\n    pos:p2 = 31.6, 9.54\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"40\"\n    align:i = 1\n    pos:p2 = 31.6, 20.88\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"60\"\n    align:i = 1\n    pos:p2 = 31.6, 34.44\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"80\"\n    align:i = 1\n    pos:p2 = 31.6, 50.71\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"100\"\n    align:i = 1\n    pos:p2 = 31.6, 70.37\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"120\"\n    align:i = 1\n    pos:p2 = 31.6, 94.26\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"140\"\n    align:i = 1\n    pos:p2 = 31.6, 123.56\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"160\"\n    align:i = 1\n    pos:p2 = 31.6, 160.01\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"170\"\n    align:i = 1\n    pos:p2 = 31.6, 181.72\n    move:b = yes\n    thousandth:b = yes\n    size:r = 0.7\n    highlight:b = yes\n  }\n  text {\n    text:t = \"TPO-50\"\n    align:i = 1\n    pos:p2 = 36.5, 3.0\n    move:b = no\n    thousandth:b = yes\n    size:r = 0.5\n    highlight:b = yes\n  }\n}\n\nmatchExpClass {\n  exp_tank:b=yes\n  exp_heavy_tank:b=yes\n  exp_tank_destroyer:b=yes\n  exp_SPAA:b=yes\n}\n";
+
+  /* ---------- 初始化弹种 ---------- */
+  const shellSel = $('#shell');
+  for (const k of Object.keys(Core.SHELLS)) {
+    const o = document.createElement('option');
+    o.value = k; o.textContent = k;
+    shellSel.appendChild(o);
+  }
+  shellSel.value = 'BR-365K  APHE';
+
+  /* ---------- 偏好 ---------- */
+  const PREFS = ['fov','theme','grid','sightrange','movedir','klen','knum','yaxis','tsize','lwscale'];
+  function loadPrefs(){
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem('wt_sight_prefs') || '{}'); } catch (e) {}
+    for (const k of PREFS) {
+      const el = $('#' + k);
+      if (!el || saved[k] === undefined) continue;
+      if (el.type === 'checkbox') el.checked = !!saved[k]; else el.value = saved[k];
+    }
+    const s = localStorage.getItem('wt_sight_src');
+    srcEl.value = (s && s.length > 20) ? s : SAMPLE;
+    const fn = localStorage.getItem('wt_sight_file');
+    if (fn) { lastFile = fn; $('#filesrc').textContent = '（' + fn + '）'; }
+  }
+  function savePrefs(){
+    const o = {};
+    for (const k of PREFS) {
+      const el = $('#' + k);
+      if (el) o[k] = el.type === 'checkbox' ? el.checked : el.value;
+    }
+    try {
+      localStorage.setItem('wt_sight_prefs', JSON.stringify(o));
+      localStorage.setItem('wt_sight_src', srcEl.value);
+      localStorage.setItem('wt_sight_file', lastFile);
+    } catch (e) {}
+  }
+
+  /* ---------- 取 option ---------- */
+  function opts(){
+    return {
+      shell: Core.SHELLS[shellSel.value] || Core.SHELLS['BR-365K  APHE'],
+      fovDeg: parseFloat($('#fov').value) || 9.75,
+      W: 2560, H: 1440,
+      tsize: parseFloat($('#tsize').value) || 2.2,
+      lwscale: parseFloat($('#lwscale').value) || 1.8,
+      theme: $('#theme').value,
+      grid: $('#grid').checked,
+      sightRange: parseFloat($('#sightrange').value) || 0,
+      movedir: $('#movedir').value,
+      klen: parseFloat($('#klen').value) || 59.2,
+      knum: parseFloat($('#knum').value) || 0.95,
+      yaxis: $('#yaxis').value
+    };
+  }
+
+  /* ---------- 解析 ---------- */
+  function parseNow(){
+    const res = Core.parseBlk(srcEl.value);
+    root = res.root;
+    errors = res.errors;
+    Core.setCanvasWidth(opts().W);
+    try {
+      model = Core.buildModel(root, opts());
+    } catch (e) {
+      model = null;
+      errors.push({ line: 0, msg: '构建模型出错: ' + e.message });
+    }
+    showMessages();
+    showTable();
+    render();
+  }
+
+  function showMessages(){
+    const box = $('#errors');
+    box.innerHTML = '';
+    const add = (cls, txt) => {
+      const d = document.createElement('div');
+      d.className = 'msg ' + cls; d.textContent = txt; box.appendChild(d);
+    };
+    if (!errors.length) add('ok', '语法 OK，已渲染 ' + (model ? model.els.length : 0) + ' 个元素');
+    for (const e of errors) add('err', (e.line ? '第 ' + e.line + ' 行：' : '') + e.msg);
+    if (model) for (const n of model.notes) add('warn', n);
+    if (model) {
+      const o = opts();
+      const halfH = (o.fovDeg * Math.PI / 180) * (cv.height / cv.width) / model.milRad;
+      const halfW = o.fovDeg * 1000 / (model.milRad * 1000) * 1000;
+      add('warn', '视窗：半宽 ' + (o.fovDeg).toFixed(2) + '° ≈ ' + Math.round(halfW) +
+        ' 密位，半高 ≈ ' + Math.round(halfH) + ' 密位；超出的元素会被裁掉（游戏里同样看不见）');
+    }
+  }
+
+  function showTable(){
+    const box = $('#table');
+    if (!model || !model.table.length) { box.innerHTML = '<div style="padding:6px 9px;color:#8b95a3">（没有 crosshair_distances 数据）</div>'; return; }
+    const rows = model.table.map(r =>
+      '<tr><td>' + r.X + ' m</td><td class="' + (r.mil == null ? 'off' : '') + '">' +
+      (r.mil == null ? '不可达' : r.mil.toFixed(1)) + '</td></tr>').join('');
+    box.innerHTML = '<table><thead><tr><th>距离</th><th>抬高(密位)</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  }
+
+  /* ---------- 颜色 ---------- */
+  function reticleColor(){
+    const o = opts();
+    let c = model && model.color ? model.color : [0, 0, 0, 255];
+    let [r, g, b, a] = c.map(v => Math.max(0, Math.min(255, v)));
+    if (o.theme === 'dark') {
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (lum < 90) { r = g = b = 225; }
+    }
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + Math.max(0, Math.min(1, a / 255)) + ')';
+  }
+
+  /* ---------- 渲染 ---------- */
+  function resize(){
+    const wrap = $('#cvwrap');
+    // 逻辑分辨率固定为游戏原生 2560x1440，保证 1 密位 = 7.5 像素的实测比例
+    cv.width = 2560; cv.height = 1440;
+    const w = Math.max(320, wrap.clientWidth - 4), h = Math.max(200, wrap.clientHeight - 4);
+    const s = Math.min(w / cv.width, h / cv.height);
+    cv.style.width = Math.round(cv.width * s) + 'px';
+    cv.style.height = Math.round(cv.height * s) + 'px';
+    cv.style.margin = Math.round((wrap.clientHeight - cv.height * s) / 2) + 'px auto';
+  }
+
+  function render(){
+    if (!model) { ctx.clearRect(0, 0, cv.width, cv.height); return; }
+    const o = opts();
+    const W = cv.width, H = cv.height, CX = W / 2, CY = H / 2;
+    const halfFov = o.fovDeg * Math.PI / 180;
+    const pxPerRad = (W / 2) / halfFov;                 // 线性映射（与实测 1 密位 = 7.5px @2560 一致）
+    const pxPerMil = pxPerRad * model.milRad;
+    const lw = Math.max(1, 1.6 * model.lineSizeMult * (o.lwscale || 1));
+    const fontBase = 1.6 * pxPerMil * model.fontSizeMult * (o.tsize || 1);   // 游戏里文字高 ≈1.6 密位，默认放大 2.2 倍便于预览
+
+    /* 背景 */
+    if (o.theme === 'day') {
+      const grd = ctx.createLinearGradient(0, 0, 0, H);
+      grd.addColorStop(0, '#cfe0ea'); grd.addColorStop(.55, '#e8f1f6'); grd.addColorStop(1, '#f3f7f9');
+      ctx.fillStyle = grd;
+    } else {
+      ctx.fillStyle = '#0e1116';
+    }
+    ctx.fillRect(0, 0, W, H);
+
+    const col = reticleColor();
+    ctx.strokeStyle = col; ctx.fillStyle = col;
+    ctx.lineWidth = lw; ctx.lineCap = 'butt';
+    ctx.textBaseline = 'middle';
+
+    const PX = m => CX + m * pxPerMil;                  // 密位 → x
+    const PY = m => CY + m * pxPerMil;                  // 密位(向下) → y
+    const F  = px => px + 'px "Segoe UI",system-ui,"Microsoft YaHei",sans-serif';
+
+    /* 密位网格 */
+    if (o.grid) {
+      ctx.save();
+      ctx.globalAlpha = .18;
+      const step = 10;
+      const maxX = Math.ceil((W / 2) / pxPerMil), maxY = Math.ceil((H / 2) / pxPerMil);
+      ctx.beginPath();
+      for (let m = -Math.floor(maxX / step) * step; m <= maxX; m += step) {
+        ctx.moveTo(PX(m), 0); ctx.lineTo(PX(m), H);
+      }
+      for (let m = -Math.floor(maxY / step) * step; m <= maxY; m += step) {
+        ctx.moveTo(0, PY(m)); ctx.lineTo(W, PY(m));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    /* 元素 */
+    const sightOff = model.sightOffsetMil || 0;
+    for (const el of model.els) {
+      switch (el.k) {
+        case 'hline':
+          ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(0, CY); ctx.lineTo(W, CY); ctx.stroke(); break;
+        case 'vline':
+          ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(CX, 0); ctx.lineTo(CX, H); ctx.stroke(); break;
+        case 'vtick':
+          ctx.lineWidth = lw;
+          ctx.beginPath(); ctx.moveTo(PX(el.x), CY); ctx.lineTo(PX(el.x), PY(el.len)); ctx.stroke();
+          if (el.lab != null) {
+            ctx.font = F(fontBase * (el.size || 1) * 0.95);
+            ctx.textAlign = 'center';
+            ctx.fillText(String(el.lab), PX(el.x), PY(-el.labOff));
+          }
+          break;
+        case 'htick':
+          ctx.lineWidth = lw;
+          ctx.beginPath(); ctx.moveTo(PX(el.x0), PY(el.y)); ctx.lineTo(PX(el.x1), PY(el.y)); ctx.stroke();
+          break;
+        case 'ctick': {
+          ctx.lineWidth = lw;
+          const half = el.len / 2;
+          ctx.beginPath(); ctx.moveTo(PX(-half), PY(el.y)); ctx.lineTo(PX(half), PY(el.y)); ctx.stroke();
+          break;
+        }
+        case 'num': {
+          ctx.font = F(fontBase * (el.size || 1) * 0.95);
+          ctx.textAlign = el.align > 0 ? 'right' : el.align < 0 ? 'left' : 'center';
+          const x = (el.xw != null) ? CX + el.xw * W : PX(el.x);
+          ctx.fillText(el.text, x, PY(el.y));
+          break;
+        }
+        case 'line': {
+          ctx.save();
+          ctx.lineWidth = lw * (el.width || 1);
+          let x1 = PX(el.x1), y1 = PY(el.y1), x2 = PX(el.x2), y2 = PY(el.y2);
+          if (el.angle) {
+            const rcX = PX(el.rc[0]), rcY = PY(el.rc[1]);
+            const a = el.angle * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+            const rot = (x, y) => [rcX + (x - rcX) * ca - (y - rcY) * sa, rcY + (x - rcX) * sa + (y - rcY) * ca];
+            [x1, y1] = rot(x1, y1); [x2, y2] = rot(x2, y2);
+          }
+          const mdir = (o.movedir === 'up' ? -1 : 1);
+          const oy = el.move ? mdir * sightOff * pxPerMil : 0;
+          ctx.beginPath(); ctx.moveTo(x1, y1 + oy); ctx.lineTo(x2, y2 + oy); ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        case 'text': {
+          if (!el.text) break;
+          ctx.save();
+          ctx.font = F(fontBase * (el.size || 1));
+          ctx.textAlign = el.align > 0 ? 'right' : el.align < 0 ? 'left' : 'center';
+          let x = PX(el.x), y = PY(el.y);
+          if (el.angle) {
+            const rcX = PX(el.rc[0]), rcY = PY(el.rc[1]);
+            const a = el.angle * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+            const [rx, ry] = [rcX + (x - rcX) * ca - (y - rcY) * sa, rcY + (x - rcX) * sa + (y - rcY) * ca];
+            x = rx; y = ry;
+          }
+          if (el.move) y += (o.movedir === 'up' ? -1 : 1) * sightOff * pxPerMil;
+          ctx.fillText(el.text, x, y);
+          ctx.restore();
+          break;
+        }
+        case 'circle': {
+          ctx.save();
+          ctx.lineWidth = lw * (el.width || 1) / 2;
+          ctx.beginPath();
+          ctx.arc(PX(el.x), PY(el.y), Math.max(.5, el.r * pxPerMil / 2), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        case 'quad': {
+          const pts = [el.tl, el.tr, el.br, el.bl].map(p => [PX(p[0]), PY(p[1] * el.yDir)]);
+          ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.closePath(); ctx.stroke();
+          break;
+        }
+      }
+    }
+
+    /* 角标 */
+    const visY = (H / 2) / pxPerMil;
+    $('#tag').textContent =
+      'px/密位 = ' + pxPerMil.toFixed(2) +
+      '\n视窗半宽 = ' + (W / 2 / pxPerMil).toFixed(1) + ' 密位' +
+      '\n视窗半高 = ' + visY.toFixed(1) + ' 密位' +
+      '\n密位制 = ' + (model.N === 6000 ? 'ussr 1/6000' : model.N === 6400 ? 'nato 1/6400' : 'real 1/6283');
+  }
+
+  /* ---------- 鼠标坐标 ---------- */
+  cv.addEventListener('mousemove', ev => {
+    if (!model) return;
+    const o = opts();
+    const r = cv.getBoundingClientRect();
+    const dpr = cv.width / r.width;
+    const x = (ev.clientX - r.left) * dpr, y = (ev.clientY - r.top) * dpr;
+    const halfFov = o.fovDeg * Math.PI / 180;
+    const pxPerMil = ((cv.width / 2) / halfFov) * model.milRad;
+    const mx = (x - cv.width / 2) / pxPerMil, my = (y - cv.height / 2) / pxPerMil;
+    $('#readout').textContent = 'x ' + mx.toFixed(1) + ' 密位   y ' + my.toFixed(1) + ' 密位';
+  });
+
+  /* ---------- 文件载入 ---------- */
+  function loadText(text, name){
+    srcEl.value = text;
+    lastFile = name || '';
+    $('#filesrc').textContent = name ? '（' + name + '）' : '（粘贴）';
+    savePrefs(); parseNow();
+  }
+  function loadFile(file){
+    const fr = new FileReader();
+    fr.onload = () => loadText(String(fr.result), file.name);
+    fr.readAsText(file, 'utf-8');
+  }
+  $('#openbtn').onclick = () => $('#file').click();
+  $('#file').onchange = e => { if (e.target.files[0]) loadFile(e.target.files[0]); };
+  $('#savebtn').onclick = () => {
+    // 浏览器 textarea 会把换行规范化成 LF；游戏要求 CRLF，这里转回来
+    const txt = srcEl.value.replace(/\r\n?/g, '\n').replace(/\n/g, '\r\n');
+    const name = (lastFile || 'sight_1.blk').replace(/\.blk$/i, '') + '.blk';
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body ? document.body.appendChild(a) : null;
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); if (a.parentNode) a.parentNode.removeChild(a); }, 1500);
+  };
+  $('#samplebtn').onclick = () => loadText(SAMPLE, '内置示例');
+  $('#resetbtn').onclick = () => { srcEl.value = ''; parseNow(); savePrefs(); };
+
+  let dragDepth = 0;
+  window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('#dropover').classList.add('on'); });
+  window.addEventListener('dragleave', e => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; $('#dropover').classList.remove('on'); } });
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('drop', e => {
+    e.preventDefault(); dragDepth = 0; $('#dropover').classList.remove('on');
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) loadFile(f);
+  });
+
+  /* ---------- 输入监听 ---------- */
+  let timer = null;
+  srcEl.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { savePrefs(); parseNow(); }, 300);
+  });
+  for (const id of PREFS.concat(['shell'])) {
+    const el = $('#' + id);
+    if (el) el.addEventListener('change', () => { savePrefs(); parseNow(); });
+  }
+
+  /* ---------- 布局 ---------- */
+  window.addEventListener('resize', () => { resize(); render(); });
+  if (window.ResizeObserver) new ResizeObserver(() => { resize(); render(); }).observe($('#cvwrap'));
+
+  /* ---------- 启动 ---------- */
+  loadPrefs();
+  $('#calibnote').textContent = '实测：0.277 → 刻度上下各 16.4 密位（系数≈59）；textPos -0.317 → 数字在右侧约 +100 密位（系数≈0.95×画布宽）。';
+  resize();
+  parseNow();
+})();
+</script>
+</body>
+</html>
